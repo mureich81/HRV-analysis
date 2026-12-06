@@ -1,3 +1,5 @@
+
+import os
 import pandas as pd
 import numpy as np
 import math
@@ -9,21 +11,28 @@ from matplotlib.patches import Ellipse
 from scipy.interpolate import CubicSpline
 import nolds
 
+
+
+INPUT_FILE_FOLDER = os.path.join("hrv", "data")
+OUTPUT_FILE_FOLDER = os.path.join("output")
+os.makedirs(OUTPUT_FILE_FOLDER, exist_ok=True)
+
+
 files = [
     "./hrv/data/subject_01.csv",
     "./hrv/data/subject_02.csv",
     "./hrv/data/subject_03.csv",
     "./hrv/data/subject_04.csv",
 ]
-
-names = []
-means = []
-sdnns = []
-rmssds = []
-stress = []
-lfhf = []
-hurst = []
-states = []
+# M, SDNN, CV and RMSSD
+subject_names = []
+mean_rr_values = []
+sdnn_values = []
+rmssds_values = []
+stress_indices = []
+lf_hf_values = []
+hurst_exponents = []
+state_labels = []
 
 for f in files:
     print("=====", f, "=====")
@@ -48,48 +57,49 @@ for f in files:
 
     raw_data = pd.DataFrame(filtered)
 
-    M = raw_data[0].mean()
-    print("Среднее значение: ", np.round(M, 2))
+    mean_rr = raw_data[0].mean()
+    print("Среднее значение: ", np.round(mean_rr, 2))
 
-    SDNN = 0
+    sum_sq_dev = 0
     for i in raw_data[0]:
-        SDNN += math.pow(i - M, 2)
+        sum_sq_dev += math.pow(i - mean_rr, 2)
 
-    SDNN = math.sqrt(SDNN / (raw_data[0].size - 1))
-    print("Среднеквадратическое отклонение SDNN: ", np.round(SDNN, 2))
+    std_rr = math.sqrt(sum_sq_dev / (raw_data[0].size - 1))
+    print("Среднеквадратическое отклонение SDNN: ", np.round(std_rr, 2))
 
-    CV = SDNN / M * 100
-    print("Коэффициент вариации: ", np.round(CV, 2), "%")
+    coef_var_rr = std_rr / mean_rr * 100
+    print("Коэффициент вариации: ", np.round(coef_var_rr, 2), "%")
 
-    RMSSD = 0
+    sum_sq_diff = 0
     for i in range(raw_data[0].size - 1):
-        RMSSD += math.pow(raw_data[0][i] - raw_data[0][i + 1], 2)
+        sum_sq_diff += math.pow(raw_data[0][i] - raw_data[0][i + 1], 2)
 
-    RMSSD = math.sqrt(RMSSD / (raw_data[0].size - 1))
-    print("среднеквадратическая разностная характеристика RMSSD: ", np.round(RMSSD, 2))
+    rmssd = math.sqrt(sum_sq_diff / (raw_data[0].size - 1))
+    print("среднеквадратическая разностная характеристика RMSSD: ", np.round(rmssd, 2))
 
     plt.figure(figsize=(20, 8))
-    data = plt.hist(raw_data[0], bins=range(400, 1300, 50))
+    hist_results = plt.hist(raw_data[0], bins=range(400, 1300, 50))
     plt.savefig("output/hrv_hist_" + f[-14:-4] + ".png")
     plt.close()
 
-    Am0 = max(data[0]) / raw_data[0].size * 100
-    print("Амплитуда моды: ", np.round(Am0, 4))
+    mode_ampl_pct = max(hist_results[0]) / raw_data[0].size * 100
+    print("Амплитуда моды: ", np.round(mode_ampl_pct, 4))
 
-    M0 = (950 + 1000) / 2.0
-    print("Мода: ", M0)
+    mode_ms = (950 + 1000) / 2.0
+    print("Мода: ", mode_ms)
 
-    MxDMn = 0
+    var_range_pct = 0
 
-    for interval in data[0]:
+    for interval in hist_results[0]:
         if interval != 0:
-            MxDMn += 50
+            var_range_pct += 50
 
-    print("Вариационный размах: ", np.round(MxDMn, 2))
+    print("Вариационный размах: ", np.round(var_range_pct, 2))
 
-    IN = Am0 / (2 * M0 * MxDMn) * 1000000
-    print("Индекс напряжения регуляторных систем: ", np.round(IN, 2))
+    stress_index = mode_ampl_pct / (2 * mode_ms * var_range_pct) * 1000000
+    print("Индекс напряжения регуляторных систем: ", np.round(stress_index, 2))
 
+# Autocorrelation diagramm
     fig, ax = plt.subplots(1, figsize=(60, 30))
     x = raw_data[0] - raw_data[0].mean()
     acf = np.correlate(x, x, mode="full")[x.size - 1 :] / np.sum(x**2)
@@ -98,6 +108,7 @@ for f in files:
     plt.close()
     print("Автокорреляция, сдвиг 1: ", np.round(acf[1], 2))
 
+# Точечная диаграмма Пуанкаре + эллипс
     x_data = raw_data.iloc[:299]
     y_data = raw_data.iloc[1:300]
 
@@ -122,26 +133,28 @@ for f in files:
     plt.savefig("output/hrv_scatter_" + f[-14:-4] + ".png")
     plt.close()
 
-    y = raw_data[0]
+# Кардиоритмограмма
+    rr_series = raw_data[0]
 
-    x = []
-    currentTimeStamp = 0
+    time_s = []
+    current_time_ms = 0
 
-    for record in y:
-        x.append(currentTimeStamp / 1000)
-        currentTimeStamp += record
+    for rr_value in rr_series:
+        time_s.append(current_time_ms / 1000)
+        current_time_ms += rr_value
 
     plt.figure(figsize=(20, 8))
-    plt.scatter(x, y)
-    plt.plot(x, y)
+    plt.scatter(time_s, rr_series)
+    plt.plot(time_s, rr_series)
     plt.title("Кардиоритмограмма")
     plt.savefig("output/hrv_rhythmogram_" + f[-14:-4] + ".png")
     plt.close()
 
-    xnew = np.arange(0, x[len(x) - 1], 3)
+# Пульсограмма
+    xnew = np.arange(0, time_s[len(time_s) - 1], 3)
 
-    f2 = CubicSpline(x, y)
-    ynew = f2(xnew)
+    rr_spline = CubicSpline(time_s, rr_series)
+    ynew = rr_spline(xnew)
 
     plt.figure(figsize=(20, 8))
     plt.plot(xnew, ynew)
@@ -150,92 +163,95 @@ for f in files:
     plt.savefig("output/hrv_pulsogram_" + f[-14:-4] + ".png")
     plt.close()
 
-    fData = np.fft.fft((y - y.mean()) / y.max())
-    frequancy = np.fft.fftfreq(y.shape[-1])
+# Спектральная диаграмма
+    fft_values = np.fft.fft((rr_series - rr_series.mean()) / rr_series.max())
+    freqs = np.fft.fftfreq(rr_series.shape[-1])
 
-    cuttedData = frequancy[0 : len(frequancy) // 2]
-    fDataFiltered = fData[0 : len(fData) // 2]
+    positive_freqs = freqs[0 : len(freqs) // 2]
+    fft_positives = fft_values[0 : len(fft_values) // 2]
 
-    fDataNormalised = 2 * np.abs(np.power(fDataFiltered, 2))
+    power_positive = 2 * np.abs(np.power(fft_positives, 2))
 
     plt.figure(figsize=(20, 8))
-    plt.plot(cuttedData, fDataNormalised)
+    plt.plot(positive_freqs, power_positive)
     plt.savefig("output/hrv_spectrum_" + f[-14:-4] + ".png")
     plt.close()
 
-    data = np.abs(np.power(fData, 2))
 
-    hf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0.15 and frequancy[i] < 0.4:
-            hf += data[i]
 
-    lf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0.04 and frequancy[i] < 0.15:
-            lf += data[i]
+    power_spectrum = np.abs(np.power(fft_values, 2))
 
-    vlf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0.015 and frequancy[i] < 0.04:
-            vlf += data[i]
+    hf_power = 0
+    for i in range(0, len(freqs)):
+        if freqs[i] >= 0.15 and freqs[i] < 0.4:
+            hf_power += power_spectrum[i]
 
-    ulf = 0
-    for i in range(0, len(frequancy)):
-        if frequancy[i] >= 0 and frequancy[i] <= 0.015:
-            ulf += data[i]
+    lf_power = 0
+    for i in range(0, len(freqs)):
+        if freqs[i] >= 0.04 and freqs[i] < 0.15:
+            lf_power += power_spectrum[i]
 
-    all = hf + lf + vlf + ulf
-    print(np.round(all, 2))
+    vlf_power = 0
+    for i in range(0, len(freqs)):
+        if freqs[i] >= 0.015 and freqs[i] < 0.04:
+            vlf_power += power_spectrum[i]
 
-    print("Высокочастотный диапазон: ", np.round(hf / all, 2))
-    print("Низкочастотный диапазон: ", np.round(lf / all, 2))
-    print("Очень низкочастотный диапазон: ", np.round(vlf / all, 2))
-    print("Ультра низкочастотный компонент: ", np.round(ulf / all, 2))
+    ulf_power = 0
+    for i in range(0, len(freqs)):
+        if freqs[i] >= 0 and freqs[i] <= 0.015:
+            ulf_power += power_spectrum[i]
 
-    print("Индекс централизации: ", np.round((vlf + lf) / hf, 2))
-    print("Индекс вагосимпатического взаимодействия: ", np.round(lf / hf, 2))
-    print("Индекс активации подкорковых нервных центров: ", np.round(lf / vlf, 2))
+    total_power = hf_power + lf_power + vlf_power + ulf_power
+    print(np.round(total_power, 2))
 
-    herstIndex = nolds.hurst_rs(raw_data[0])
-    print("Индекс Херста: ", np.round(herstIndex, 2))
+    print("Высокочастотный диапазон: ", np.round(hf_power / total_power, 2))
+    print("Низкочастотный диапазон: ", np.round(lf_power / total_power, 2))
+    print("Очень низкочастотный диапазон: ", np.round(vlf_power / total_power, 2))
+    print("Ультра низкочастотный компонент: ", np.round(ulf_power / total_power, 2))
+
+    print("Индекс централизации: ", np.round((vlf_power + lf_power) / hf_power, 2))
+    print("Индекс вагосимпатического взаимодействия: ", np.round(lf_power / hf_power, 2))
+    print("Индекс активации подкорковых нервных центров: ", np.round(lf_power / vlf_power, 2))
+
+    hurst_exponent = nolds.hurst_rs(raw_data[0])
+    print("Индекс Херста: ", np.round(hurst_exponent, 2))
 
     fluctuation = nolds.dfa(raw_data[0])
 
     print("Показатель флуктуации a", np.round(fluctuation, 2))
 
-    if SDNN < 70:
+    if std_rr < 70:
         state = "сниженная вариабельность"
-    elif SDNN < 100:
+    elif std_rr < 100:
         state = "нормальная вариабельность"
     else:
         state = "повышенная вариабельность"
 
-    if IN > 35:
+    if stress_index > 35:
         state = state + ", напряжение"
-    elif IN < 30:
+    elif stress_index < 30:
         state = state + ", расслабление"
     print("Состояние: ", state)
 
-    names.append(f[-14:-4])
-    means.append(np.round(M, 2))
-    sdnns.append(np.round(SDNN, 2))
-    rmssds.append(np.round(RMSSD, 2))
-    stress.append(np.round(IN, 2))
-    lfhf.append(np.round(lf / hf, 2))
-    hurst.append(np.round(herstIndex, 2))
-    states.append(state)
+    subject_names.append(f[-14:-4])
+    mean_rr_values.append(np.round(mean_rr, 2))
+    sdnn_values.append(np.round(std_rr, 2))
+    rmssds_values.append(np.round(rmssd, 2))
+    stress_indices.append(np.round(stress_index, 2))
+    lf_hf_values.append(np.round(lf_power / hf_power, 2))
+    hurst_exponents.append(np.round(hurst_exponent, 2))
+    state_labels.append(state)
 
 summary = pd.DataFrame(
     {
-        "subject": names,
-        "mean": means,
-        "sdnn": sdnns,
-        "rmssd": rmssds,
-        "stress_index": stress,
-        "lf_hf": lfhf,
-        "hurst": hurst,
-        "state": states,
+        "subject": subject_names,
+        "mean": mean_rr_values,
+        "sdnn": sdnn_values,
+        "rmssd": rmssds_values,
+        "stress_index": stress_indices,
+        "lf_hf": lf_hf_values,
+        "hurst": hurst_exponents,
+        "state": state_labels,
     }
 )
 summary.to_csv("output/hrv_summary.csv", index=False)
