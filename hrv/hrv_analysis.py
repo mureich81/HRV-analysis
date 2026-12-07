@@ -45,15 +45,92 @@ STD_RR_HIGH_MS = 100
 STRESS_INDEX_HIGH = 35
 STRESS_INDEX_LOW = 30
 
-# FILES = [
-#     "./hrv/data/subject_01.csv",
-#     "./hrv/data/subject_02.csv",
-#     "./hrv/data/subject_03.csv",
-#     "./hrv/data/subject_04.csv",
-# ]
+class Subject:
+    def __init__(self, subject_id: str, raw_rr: pd.Series):
+        self.subject_id = subject_id
+        self.n_raw = raw_rr.size
+        clean = remove_out_of_range(raw_rr)
+        self.n_clean = len(clean)
+        self.filtered_rr = pd.Series(remove_ectopic_beats(clean))
+
+        rr = self.filtered_rr
+        self.mean_rr, self.std_rr, self.coef_var_rr, self.rmssd = compute_hrv_metrics(rr)
+        hist_counts, _ = compute_histogram_counts(rr)
+        self.mode_ampl_pct, self.mode_ms, self.var_range_pct, self.stress_index = compute_stress_index(rr, hist_counts)
+        self.acf = compute_acf(rr)
+        self.time_s = compute_beat_times(rr)
+        self.resampled_time_s, self.resampled_rr = resample_rr_series(self.time_s, rr) 
+        freqs, power_spectrum, self.positive_freqs, self.power_positive = compute_spectrum(rr)
+        self.hf_power, self.lf_power, self.vlf_power, self.ulf_power, self.total_power = (
+            compute_band_powers(freqs, power_spectrum)
+        )
+        self.hurst_exponent, self.fluctuation = compute_nonlinear(rr)
+        self.state = classify_state(self.std_rr, self.stress_index)
+
+    def print_report(self):
+        """Выводит на экран статистику очистки и все показатели HRV для данного испытуемого"""
+        print("Прочитано интервалов: ", self.n_raw)
+        print("Удалено выбросов: ", self.n_raw - self.n_clean)
+        print("Удалено экстрасистол: ", self.n_clean - self.filtered_rr.size)
+
+        print("Среднее значение: ", np.round(self.mean_rr, 2))
+        print("Среднеквадратическое отклонение SDNN: ", np.round(self.std_rr, 2))
+        print("Коэффициент вариации: ", np.round(self.coef_var_rr, 2), "%")
+        print("среднеквадратическая разностная характеристика RMSSD: ", np.round(self.rmssd, 2))
+
+        print("Амплитуда моды: ", np.round(self.mode_ampl_pct, 4))
+        print("Мода: ", self.mode_ms)
+        print("Вариационный размах: ", np.round(self.var_range_pct, 2))
+        print("Индекс напряжения регуляторных систем: ", np.round(self.stress_index, 2))
+
+        print("Автокорреляция, сдвиг 1: ", np.round(self.acf[1], 2))
+
+        total = self.total_power
+        print("Общая мощность: ", np.round(total, 2))
+        print("Высокочастотный диапазон: ", np.round(self.hf_power / total, 2))
+        print("Низкочастотный диапазон: ", np.round(self.lf_power / total, 2))
+        print("Очень низкочастотный диапазон: ", np.round(self.vlf_power / total, 2))
+        print("Ультра низкочастотный компонент: ", np.round(self.ulf_power / total, 2))
+        print(
+            "Индекс централизации: ",
+            np.round((self.vlf_power + self.lf_power) / self.hf_power, 2),
+        )
+        print("Индекс вагосимпатического взаимодействия: ", np.round(self.lf_power / self.hf_power, 2))
+        print(
+            "Индекс активации подкорковых нервных центров: ",
+            np.round(self.lf_power / self.vlf_power, 2),
+        )
+
+        print("Индекс Херста: ", np.round(self.hurst_exponent, 2))
+        print("Показатель флуктуации a", np.round(self.fluctuation, 2))
+        print("Состояние: ", self.state)
 
 
-def read_rr_intervals(file_path: str) -> pd.Series:
+    def save_plots(self):
+        """Save all plots of this recording to OUTPUT_FILE_FOLDER."""
+        plot_histogram(self.filtered_rr, self.subject_id)
+        plot_acf(self.acf, self.subject_id)
+        plot_poincare(self.filtered_rr, self.subject_id)
+        plot_rhythmogram(self.time_s, self.filtered_rr, self.subject_id)
+        plot_pulsogram(self.resampled_time_s, self.resampled_rr, self.subject_id)
+        plot_spectrum(self.positive_freqs, self.power_positive, self.subject_id)
+
+
+    def summary_row(self):
+        """Return this subject's row for the summary table."""
+        return {
+            "subject": self.subject_id,
+            "mean": np.round(self.mean_rr, 2),
+            "sdnn": np.round(self.std_rr, 2),
+            "rmssd": np.round(self.rmssd, 2),
+            "stress_index": np.round(self.stress_index, 2),
+            "lf_hf": np.round(self.lf_power / self.hf_power, 2),
+            "hurst": np.round(self.hurst_exponent, 2),
+            "state": self.state,
+        }
+
+
+def read_rr_intervals(file_path: str) -> pd.Series|None:
     """Экстрагирует первый столбец с интервалами из CSV-файла."""
     try:
         raw = pd.read_csv(file_path, header=None)[0]
@@ -68,8 +145,7 @@ def remove_out_of_range(raw: pd.Series) -> list:
     for rr in raw:
         if rr >= RR_MIN_MS and rr <= RR_MAX_MS:
             clean.append(rr)
-    removed_out_of_range = len(raw) - len(clean)
-    return clean, removed_out_of_range
+    return clean
 
 
 def remove_ectopic_beats(clean: list) -> list:
@@ -78,21 +154,20 @@ def remove_ectopic_beats(clean: list) -> list:
     for i in range(1, len(clean)):
         if abs(clean[i] - filtered[-1]) / filtered[-1] < MAX_REL_RR_CHANGE:
             filtered.append(clean[i])
-    removed_ectopic = len(clean) - len(filtered)
-    return filtered, removed_ectopic
+    return filtered
 
 
-def compute_hrv_metrics(rr_series: pd.Series) -> tuple:
+def compute_hrv_metrics(rr_series: pd.Series) -> tuple[float, float, float, float]:
     """Вычислить метрики вариабельности сердечного ритма: M, SDNN, CV, RMSSD"""
     mean_rr = rr_series.mean()
-    sum_sq_dev = 0
+    sum_sq_dev = 0.0
     for rr in rr_series:
         sum_sq_dev += math.pow(rr - mean_rr, 2)
     std_rr = math.sqrt(sum_sq_dev / (rr_series.size - 1))
 
     coef_var_rr = std_rr / mean_rr * 100
 
-    sum_sq_diff = 0
+    sum_sq_diff = 0.0
     for i in range(rr_series.size - 1):
         sum_sq_diff += math.pow(rr_series.iloc[i] - rr_series.iloc[i + 1], 2)
 
@@ -108,7 +183,7 @@ def compute_histogram_counts(rr_series: pd.Series) -> tuple:
     return counts, bin_borders
 
 
-def compute_stress_index(rr_series: pd.Series, hist_counts: tuple) -> float:
+def compute_stress_index(rr_series: pd.Series, hist_counts: np.ndarray) -> tuple[float, float, int, float]:
     """Вычислить индекс напряжения регуляторных систем."""
     mode_ampl_pct = max(hist_counts) / rr_series.size * 100
 
@@ -130,7 +205,7 @@ def compute_acf(rr_series: pd.Series) -> np.ndarray:
     return acf
 
 
-def compute_beat_times(rr_series: pd.Series) -> np.ndarray:
+def compute_beat_times(rr_series: pd.Series) -> list:
     """Вычислить времена сердечных сокращений в секундах."""
     time_s = []
     current_time_ms = 0
@@ -164,7 +239,7 @@ def compute_spectrum(rr_series: pd.Series) -> tuple:
 
 def sum_band_power(freqs: np.ndarray, power_spectrum: np.ndarray, band: tuple, include_upper=False) -> float:
     """Суммировать мощность в каждом частотном диапазоне."""
-    band_power = 0
+    band_power = 0.0
     for i in range(0, len(freqs)):
         if include_upper:
             in_band = freqs[i] >= band[0] and freqs[i] <= band[1]
@@ -222,14 +297,14 @@ def plot_histogram(rr_series: pd.Series, subject_id: str) -> None:
 
 
 def plot_acf(acf: np.ndarray, subject_id: str) -> None:
-    fig, ax = plt.subplots(1, figsize=(60, 30))
+    _ , ax = plt.subplots(1, figsize=(60, 30))
     ax.stem(range(ACF_N_LAGS), acf[:ACF_N_LAGS])
     plt.savefig(plot_path("acf", subject_id))
     plt.close()
 
 # Точечная диаграмма Пуанкаре + эллипс
 def plot_poincare(rr_series: pd.Series, subject_id: str) -> None:
-    """Построить точечную диаграмму Пуанкаре с наложенным эллипсом."""
+    """Построить точечную диаграмму Пуанкаре с наложенным эллипсом, указывающим область нормы"""
     rr_current = rr_series.iloc[:POINCARE_N_BEATS-1]
     rr_next = rr_series.iloc[1:POINCARE_N_BEATS]
 
@@ -279,88 +354,6 @@ def plot_spectrum(positive_freqs: np.ndarray, power_positive: np.ndarray, subjec
     plt.savefig(plot_path("spectrum", subject_id))
     plt.close()
 
-# Оркестрирующие функции
-def process_subject(file_path):
-    """Обработать данные (интервалы RR) одного испытуемого, вычислить все метрики, построить графики и сохранить результаты в CSV-файл."""
-    print("=====", file_path, "=====")
-    raw = read_rr_intervals(file_path)
-    if raw is None:
-        print("Не удалось прочитать файл", file_path)
-        return None
-    print("Прочитано интервалов: ", raw.size)
-
-    subject_id = os.path.splitext(os.path.basename(file_path))[0]
-
-    # Очистка данных
-    clean, removed_out_of_range = remove_out_of_range(raw)
-    print("Удалено выбросов: ", removed_out_of_range)
-
-    filtered, removed_ectopic = remove_ectopic_beats(clean)
-    print("Удалено экстрасистол: ", removed_ectopic)
-
-    # переформатируем список в серию интервалов RR для дальнейших вычислений 
-    rr_series = pd.Series(filtered)
-
-    # вычисляем основные HRV метрики: M, SDNN, CV, RMSSD
-    mean_rr, std_rr, coef_var_rr, rmssd = compute_hrv_metrics(rr_series)
-    print("Среднее значение: ", np.round(mean_rr, 2))
-    print("Среднеквадратическое отклонение SDNN: ", np.round(std_rr, 2))
-    print("Коэффициент вариации: ", np.round(coef_var_rr, 2), "%")
-    print("среднеквадратическая разностная характеристика RMSSD: ", np.round(rmssd, 2))
-
-    # Гистограмма частот интервалов, вычисление индекса напряжения регуляторных систем
-    plot_histogram(rr_series, subject_id)
-    hist_counts, bin_borders = compute_histogram_counts(rr_series)
-    mode_ampl_pct, mode_ms, var_range_pct, stress_index = compute_stress_index(rr_series, hist_counts)
-    print("Амплитуда моды: ", np.round(mode_ampl_pct, 4))
-    print("Мода: ", mode_ms)
-    print("Вариационный размах: ", np.round(var_range_pct, 2))
-    print("Индекс напряжения регуляторных систем: ", np.round(stress_index, 2)) 
-
-    # Автокорреляция интервалов RR
-    acf = compute_acf(rr_series)
-    plot_acf(acf, subject_id)
-    print("Автокорреляция, сдвиг 1: ", np.round(acf[1], 2))
-
-    # Точечная диаграмма Пуанкаре, ритмограмма, пульсограмма
-    plot_poincare(rr_series, subject_id)
-    time_s = compute_beat_times(rr_series)
-    plot_rhythmogram(time_s, rr_series, subject_id)
-    resampled_time_s, resampled_rr = resample_rr_series(time_s, rr_series)
-    plot_pulsogram(resampled_time_s, resampled_rr, subject_id)
-
-    # Спектральная диаграмма, вычисление мощности в каждом частотном диапазоне
-    freqs, power_spectrum, positive_freqs, power_positive = compute_spectrum(rr_series)
-    plot_spectrum(positive_freqs, power_positive, subject_id)
-    hf_power, lf_power, vlf_power, ulf_power, total_power = compute_band_powers(freqs, power_spectrum)
-    print("Общая мощность: ", np.round(total_power, 2))
-    print("Высокочастотный диапазон: ", np.round(hf_power / total_power, 2))
-    print("Низкочастотный диапазон: ", np.round(lf_power / total_power, 2))
-    print("Очень низкочастотный диапазон: ", np.round(vlf_power / total_power, 2))
-    print("Ультра низкочастотный компонент: ", np.round(ulf_power / total_power, 2))
-    print("Индекс централизации: ", np.round((vlf_power + lf_power) / hf_power, 2))
-    print("Индекс вагосимпатического взаимодействия: ", np.round(lf_power / hf_power, 2))
-    print("Индекс активации подкорковых нервных центров: ", np.round(lf_power / vlf_power, 2))
-
-    # Нелинейные показатели вариабельности сердечного ритма
-    hurst_exponent, fluctuation = compute_nonlinear(rr_series)
-    print("Индекс Херста: ", np.round(hurst_exponent, 2))
-    print("Показатель флуктуации a", np.round(fluctuation, 2))  
-
-    # Классификация состояния вариабельности сердечного ритма
-    state = classify_state(std_rr, stress_index)
-    print("Состояние: ", state)
-
-    return {
-        "subject": subject_id,
-        "mean": np.round(mean_rr, 2),
-        "sdnn": np.round(std_rr, 2),
-        "rmssd": np.round(rmssd, 2),
-        "stress_index": np.round(stress_index, 2),
-        "lf_hf": np.round(lf_power / hf_power if hf_power != 0 else np.nan, 2),
-        "hurst": np.round(hurst_exponent, 2),
-        "state": state,
-    } 
 
 def find_subject_files(folder):
     return sorted(glob.glob(os.path.join(folder, "subject_*.csv")))
@@ -372,9 +365,16 @@ def run(input_folder):
 
     rows = []
     for file_path in find_subject_files(input_folder):
-        row = process_subject(file_path)
-        if row is not None:
-            rows.append(row)
+        print("=====", file_path, "=====")
+        raw_rr = read_rr_intervals(file_path)
+        if raw_rr is None:
+            print("Не удалось прочитать файл", file_path)
+            continue
+        subject_id = os.path.splitext(os.path.basename(file_path))[0]
+        subject = Subject(subject_id, raw_rr)
+        subject.print_report()
+        subject.save_plots()
+        rows.append(subject.summary_row())
 
     summary = pd.DataFrame(rows)
     summary.to_csv(os.path.join(OUTPUT_FILE_FOLDER, "hrv_summary.csv"), index=False)
