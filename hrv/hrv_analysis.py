@@ -1,14 +1,16 @@
-import os
-import pandas as pd
-import numpy as np
+import glob
 import math
-import matplotlib
+import os
 
-matplotlib.use("Agg")
+import matplotlib
 import matplotlib.pyplot as plt
+import nolds
+import numpy as np
+import pandas as pd
+
 from matplotlib.patches import Ellipse
 from scipy.interpolate import CubicSpline
-import nolds
+
 
 
 # Пути к файлам ввода и вывода
@@ -43,12 +45,12 @@ STD_RR_HIGH_MS = 100
 STRESS_INDEX_HIGH = 35
 STRESS_INDEX_LOW = 30
 
-FILES = [
-    "./hrv/data/subject_01.csv",
-    "./hrv/data/subject_02.csv",
-    "./hrv/data/subject_03.csv",
-    "./hrv/data/subject_04.csv",
-]
+# FILES = [
+#     "./hrv/data/subject_01.csv",
+#     "./hrv/data/subject_02.csv",
+#     "./hrv/data/subject_03.csv",
+#     "./hrv/data/subject_04.csv",
+# ]
 
 
 def read_rr_intervals(file_path: str) -> pd.Series:
@@ -287,7 +289,7 @@ def process_subject(file_path):
         return None
     print("Прочитано интервалов: ", raw.size)
 
-    subject_id = file_path[-14:-4]
+    subject_id = os.path.splitext(os.path.basename(file_path))[0]
 
     # Очистка данных
     clean, removed_out_of_range = remove_out_of_range(raw)
@@ -360,12 +362,16 @@ def process_subject(file_path):
         "state": state,
     } 
 
-def run(files):
+def find_subject_files(folder):
+    return sorted(glob.glob(os.path.join(folder, "subject_*.csv")))
+
+def run(input_folder):
     """Обработать данные (интервалы RR) всех испытуемых, вычислить все метрики, построить графики и сохранить результаты в CSV-файл."""
+    matplotlib.use("Agg")
     os.makedirs(OUTPUT_FILE_FOLDER, exist_ok=True)
 
     rows = []
-    for file_path in FILES:
+    for file_path in find_subject_files(input_folder):
         row = process_subject(file_path)
         if row is not None:
             rows.append(row)
@@ -377,4 +383,4 @@ def run(files):
 
 
 if __name__ == "__main__":
-    run(FILES)
+    run(INPUT_FILE_FOLDER)
