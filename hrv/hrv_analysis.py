@@ -45,7 +45,7 @@ STRESS_INDEX_LOW = 30
 
 
 class Subject:
-    """Запись одного испытуемого: очищенные RR-интервалы и показатели ВСР."""
+    """Записывает информацию об одном испытуемом: очищенные RR-интервалы и показатели ВСР."""
 
     def __init__(self, subject_id: str, raw_rr: pd.Series):
         """Очищает запись и вычисляет все показатели."""
@@ -112,7 +112,7 @@ class Subject:
         print("Состояние: ", self.state)
 
     def save_plots(self) -> None:
-        """Save all plots of this recording to OUTPUT_FILE_FOLDER."""
+        """Сохраняет все графики этой записи в папку OUTPUT_FILE_FOLDER."""
         plot_histogram(self.filtered_rr, self.subject_id)
         plot_acf(self.acf, self.subject_id)
         plot_poincare(self.filtered_rr, self.subject_id)
@@ -121,7 +121,7 @@ class Subject:
         plot_spectrum(self.positive_freqs, self.power_positive, self.subject_id)
 
     def summary_row(self) -> dict[str, float | str]:
-        """Return this subject's row for the summary table."""
+        """Возвращает строку сводной таблицы для этого испытуемого."""
         return {
             "subject": self.subject_id,
             "mean": np.round(self.mean_rr, 2),
@@ -144,12 +144,12 @@ def read_rr_intervals(file_path: Path) -> pd.Series | None:
 
 
 def remove_out_of_range(raw: pd.Series) -> list:
-    """Сохранить только интервалы RR, находящиеся в пределах допустимого диапазона."""
+    """Сохраняет только интервалы RR, находящиеся в пределах допустимого диапазона."""
     return [rr for rr in raw if RR_MIN_MS <= rr <= RR_MAX_MS]
 
 
 def remove_ectopic_beats(clean: list) -> list:
-    """Удалить экстрасистолы, используя пороговое значение изменения RR."""
+    """Удаляет экстрасистолы, используя пороговое значение изменения RR."""
     filtered = [clean[0]]
     for i in range(1, len(clean)):
         if abs(clean[i] - filtered[-1]) / filtered[-1] < MAX_REL_RR_CHANGE:
@@ -158,7 +158,7 @@ def remove_ectopic_beats(clean: list) -> list:
 
 
 def compute_hrv_metrics(rr_series: pd.Series) -> tuple[float, float, float, float]:
-    """Вычислить метрики вариабельности сердечного ритма: M, SDNN, CV, RMSSD."""
+    """Вычисляет метрики вариабельности сердечного ритма: M, SDNN, CV, RMSSD."""
     mean_rr = rr_series.mean()
     sum_sq_dev = 0.0
     for rr in rr_series:
@@ -176,7 +176,7 @@ def compute_hrv_metrics(rr_series: pd.Series) -> tuple[float, float, float, floa
 
 
 def compute_histogram_counts(rr_series: pd.Series) -> tuple:
-    """Вычислить гистограмму распределения интервалов RR."""
+    """Вычисляет гистограмму распределения интервалов RR."""
     counts, bin_borders = np.histogram(
         rr_series, bins=range(RANGE_MIN_MS, RANGE_MAX_MS, HISTOGRAM_BIN_WIDTH)
     )
@@ -186,7 +186,7 @@ def compute_histogram_counts(rr_series: pd.Series) -> tuple:
 def compute_stress_index(
     rr_series: pd.Series, hist_counts: np.ndarray
 ) -> tuple[float, float, int, float]:
-    """Вычислить индекс напряжения регуляторных систем."""
+    """Вычисляет индекс напряжения регуляторных систем."""
     mode_ampl_pct = max(hist_counts) / rr_series.size * 100
 
     mode_ms = (950 + 1000) / 2.0
@@ -201,14 +201,14 @@ def compute_stress_index(
 
 
 def compute_acf(rr_series: pd.Series) -> np.ndarray:
-    """Вычислить автокорреляцию интервалов RR."""
+    """Вычисляет автокорреляцию интервалов RR."""
     centered = rr_series - rr_series.mean()
     acf = np.correlate(centered, centered, mode="full")[centered.size - 1 :] / np.sum(centered**2)
     return np.asarray(acf, dtype=np.float64)
 
 
 def compute_beat_times(rr_series: pd.Series) -> list:
-    """Вычислить времена сердечных сокращений в секундах."""
+    """Вычисляет времена сердечных сокращений в секундах."""
     time_s = []
     current_time_ms = 0
     for rr_value in rr_series:
@@ -218,7 +218,7 @@ def compute_beat_times(rr_series: pd.Series) -> list:
 
 
 def resample_rr_series(time_s: list, rr_series: pd.Series) -> tuple:
-    """Интерполировать интервалы RR с помощью кубического сплайна и вернуть новые значения."""
+    """Интерполирует интервалы RR с помощью кубического сплайна и возвращает новые значения."""
     resampled_time_s = np.arange(0, time_s[len(time_s) - 1], RESAMPLE_STEP_S)
     rr_spline = CubicSpline(time_s, rr_series)
     resampled_rr = rr_spline(resampled_time_s)
@@ -226,7 +226,7 @@ def resample_rr_series(time_s: list, rr_series: pd.Series) -> tuple:
 
 
 def compute_spectrum(rr_series: pd.Series) -> tuple:
-    """Вычислить показатели вариабельности сердечного ритма в частотной области."""
+    """Вычисляет показатели вариабельности сердечного ритма в частотной области."""
     fft_values = np.fft.fft((rr_series - rr_series.mean()) / rr_series.max())
     freqs = np.fft.fftfreq(rr_series.shape[-1])
 
@@ -245,7 +245,7 @@ def sum_band_power(
     band: tuple[float, float],
     include_upper: bool = False,
 ) -> float:
-    """Суммировать мощность в каждом частотном диапазоне."""
+    """Суммирует мощность в каждом частотном диапазоне."""
     band_power = 0.0
     for i in range(len(freqs)):
         if include_upper:
@@ -258,7 +258,7 @@ def sum_band_power(
 
 
 def compute_band_powers(freqs: np.ndarray, power_spectrum: np.ndarray) -> tuple:
-    """Вычислить мощность в каждом частотном диапазоне."""
+    """Вычисляет мощность в каждом частотном диапазоне."""
     hf_power = sum_band_power(freqs, power_spectrum, HF_BAND)
     lf_power = sum_band_power(freqs, power_spectrum, LF_BAND)
     vlf_power = sum_band_power(freqs, power_spectrum, VLF_BAND)
@@ -268,14 +268,14 @@ def compute_band_powers(freqs: np.ndarray, power_spectrum: np.ndarray) -> tuple:
 
 
 def compute_nonlinear(rr_series: pd.Series) -> tuple:
-    """Вычислить нелинейные показатели вариабельности сердечного ритма."""
+    """Вычисляет нелинейные показатели вариабельности сердечного ритма."""
     hurst_exponent = nolds.hurst_rs(rr_series)
     fluctuation = nolds.dfa(rr_series)
     return hurst_exponent, fluctuation
 
 
 def classify_state(std_rr: float, stress_index: float) -> str:
-    """Классифицировать состояние вариабельности сердечного ритма."""
+    """Классифицирует состояние вариабельности сердечного ритма."""
     if std_rr < STD_RR_LOW_MS:
         state = "сниженная вариабельность"
     elif std_rr < STD_RR_HIGH_MS:
@@ -294,7 +294,7 @@ def classify_state(std_rr: float, stress_index: float) -> str:
 
 
 def plot_path(plot_name: str, subject_id: str) -> Path:
-    """Генерирует путь к файлу с графиком, e.g. output/hrv_hist_subject_01.png."""
+    """Генерирует путь к файлу с графиком, напрмер: output/hrv_hist_subject_01.png."""
     return OUTPUT_FILE_FOLDER / f"hrv_{plot_name}_{subject_id}.png"
 
 
@@ -316,7 +316,7 @@ def plot_acf(acf: np.ndarray, subject_id: str) -> None:
 
 # Точечная диаграмма Пуанкаре + эллипс
 def plot_poincare(rr_series: pd.Series, subject_id: str) -> None:
-    """Построить точечную диаграмму Пуанкаре с наложенным эллипсом, указывающим область нормы."""
+    """Строит точечную диаграмму Пуанкаре с наложенным эллипсом, указывающим область нормы."""
     rr_current = rr_series.iloc[: POINCARE_N_BEATS - 1]
     rr_next = rr_series.iloc[1:POINCARE_N_BEATS]
 
@@ -341,7 +341,7 @@ def plot_poincare(rr_series: pd.Series, subject_id: str) -> None:
 
 # Ритмограмма
 def plot_rhythmogram(time_s: list, rr_series: pd.Series, subject_id: str) -> None:
-    """Построить ритмограмму."""
+    """Строит ритмограмму."""
     plt.figure(figsize=(20, 8))
     plt.scatter(time_s, rr_series)
     plt.plot(time_s, rr_series)
@@ -352,7 +352,7 @@ def plot_rhythmogram(time_s: list, rr_series: pd.Series, subject_id: str) -> Non
 
 # Пульсограмма
 def plot_pulsogram(resampled_time_s: np.ndarray, resampled_rr: np.ndarray, subject_id: str) -> None:
-    """Построить пульсограмму."""
+    """Строит пульсограмму."""
     plt.figure(figsize=(20, 8))
     plt.plot(resampled_time_s, resampled_rr)
     plt.scatter(resampled_time_s, resampled_rr)
@@ -363,7 +363,7 @@ def plot_pulsogram(resampled_time_s: np.ndarray, resampled_rr: np.ndarray, subje
 
 # Спектральная диаграмма
 def plot_spectrum(positive_freqs: np.ndarray, power_positive: np.ndarray, subject_id: str) -> None:
-    """Построить спектральную диаграмму."""
+    """Строит спектральную диаграмму."""
     plt.figure(figsize=(20, 8))
     plt.plot(positive_freqs, power_positive)
     plt.savefig(plot_path("spectrum", subject_id))
