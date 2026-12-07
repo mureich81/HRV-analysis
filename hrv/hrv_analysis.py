@@ -12,11 +12,38 @@ from scipy.interpolate import CubicSpline
 import nolds
 
 
-
+# Paths
 INPUT_FILE_FOLDER = os.path.join("hrv", "data")
 OUTPUT_FILE_FOLDER = os.path.join("output")
 os.makedirs(OUTPUT_FILE_FOLDER, exist_ok=True)
 
+# RR cleaning
+RR_MIN_MS = 300
+RR_MAX_MS = 2000
+MAX_REL_RR_CHANGE = 0.2
+
+# Histogram parameters
+RANGE_MIN_MS = 400
+RANGE_MAX_MS = 1300
+HISTOGRAM_BIN_WIDTH = 50
+STRESS_INDEX_SCALE = 1000000
+
+# Autocorrelation, Poincare diagram, rhythmogram, pulsogram
+ACF_N_LAGS = 129
+POINCARE_N_BEATS = 300
+RESAMPLE_STEP_S = 3
+
+# Frequency bands: (lower, upper)
+ULF_BAND = (0, 0.015)
+VLF_BAND = (0.015, 0.04)
+LF_BAND = (0.04, 0.15)
+HF_BAND = (0.15, 0.4)
+
+# State classification
+STD_RR_LOW_MS = 70
+STD_RR_HIGH_MS = 100
+STRESS_INDEX_HIGH = 35
+STRESS_INDEX_LOW = 30
 
 files = [
     "./hrv/data/subject_01.csv",
@@ -45,13 +72,13 @@ for f in files:
 
     clean = []
     for v in raw:
-        if v >= 300 and v <= 2000:
+        if v >= RR_MIN_MS and v <= RR_MAX_MS:
             clean.append(v)
     print("Удалено выбросов: ", raw.size - len(clean))
 
     filtered = [clean[0]]
     for i in range(1, len(clean)):
-        if abs(clean[i] - filtered[-1]) / filtered[-1] < 0.2:
+        if abs(clean[i] - filtered[-1]) / filtered[-1] < MAX_REL_RR_CHANGE:
             filtered.append(clean[i])
     print("Удалено экстрасистол: ", len(clean) - len(filtered))
 
@@ -78,7 +105,7 @@ for f in files:
     print("среднеквадратическая разностная характеристика RMSSD: ", np.round(rmssd, 2))
 
     plt.figure(figsize=(20, 8))
-    hist_results = plt.hist(raw_data[0], bins=range(400, 1300, 50))
+    hist_results = plt.hist(raw_data[0], bins=range(RANGE_MIN_MS, RANGE_MAX_MS, HISTOGRAM_BIN_WIDTH))
     plt.savefig("output/hrv_hist_" + f[-14:-4] + ".png")
     plt.close()
 
@@ -96,29 +123,29 @@ for f in files:
 
     print("Вариационный размах: ", np.round(var_range_pct, 2))
 
-    stress_index = mode_ampl_pct / (2 * mode_ms * var_range_pct) * 1000000
+    stress_index = mode_ampl_pct / (2 * mode_ms * var_range_pct) * STRESS_INDEX_SCALE
     print("Индекс напряжения регуляторных систем: ", np.round(stress_index, 2))
 
 # Autocorrelation diagramm
     fig, ax = plt.subplots(1, figsize=(60, 30))
     x = raw_data[0] - raw_data[0].mean()
     acf = np.correlate(x, x, mode="full")[x.size - 1 :] / np.sum(x**2)
-    ax.stem(range(129), acf[:129])
+    ax.stem(range(ACF_N_LAGS), acf[:ACF_N_LAGS])
     plt.savefig("output/hrv_acf_" + f[-14:-4] + ".png")
     plt.close()
     print("Автокорреляция, сдвиг 1: ", np.round(acf[1], 2))
 
 # Точечная диаграмма Пуанкаре + эллипс
-    x_data = raw_data.iloc[:299]
-    y_data = raw_data.iloc[1:300]
+    x_data = raw_data.iloc[:POINCARE_N_BEATS-1]
+    y_data = raw_data.iloc[1:POINCARE_N_BEATS]
 
     plt.figure(figsize=(20, 8))
-    plt.xlim(400, 1300)
-    plt.ylim(400, 1300)
+    plt.xlim(RANGE_MIN_MS, RANGE_MAX_MS)
+    plt.ylim(RANGE_MIN_MS, RANGE_MAX_MS)
     plt.scatter(x_data, y_data)
 
-    x1 = range(400, 1300, 1)
-    y1 = range(400, 1300, 1)
+    x1 = range(RANGE_MIN_MS, RANGE_MAX_MS, 1)
+    y1 = range(RANGE_MIN_MS, RANGE_MAX_MS, 1)
     plt.plot(x1, y1)
 
     ax = plt.gca()
@@ -133,7 +160,7 @@ for f in files:
     plt.savefig("output/hrv_scatter_" + f[-14:-4] + ".png")
     plt.close()
 
-# Кардиоритмограмма
+# Ритмограмма
     rr_series = raw_data[0]
 
     time_s = []
@@ -146,12 +173,12 @@ for f in files:
     plt.figure(figsize=(20, 8))
     plt.scatter(time_s, rr_series)
     plt.plot(time_s, rr_series)
-    plt.title("Кардиоритмограмма")
+    plt.title("Ритмограмма")
     plt.savefig("output/hrv_rhythmogram_" + f[-14:-4] + ".png")
     plt.close()
 
 # Пульсограмма
-    xnew = np.arange(0, time_s[len(time_s) - 1], 3)
+    xnew = np.arange(0, time_s[len(time_s) - 1], RESAMPLE_STEP_S)
 
     rr_spline = CubicSpline(time_s, rr_series)
     ynew = rr_spline(xnew)
@@ -183,22 +210,22 @@ for f in files:
 
     hf_power = 0
     for i in range(0, len(freqs)):
-        if freqs[i] >= 0.15 and freqs[i] < 0.4:
+        if freqs[i] >= HF_BAND[0] and freqs[i] < HF_BAND[1]:
             hf_power += power_spectrum[i]
 
     lf_power = 0
     for i in range(0, len(freqs)):
-        if freqs[i] >= 0.04 and freqs[i] < 0.15:
+        if freqs[i] >= LF_BAND[0] and freqs[i] < LF_BAND[1]:
             lf_power += power_spectrum[i]
 
     vlf_power = 0
     for i in range(0, len(freqs)):
-        if freqs[i] >= 0.015 and freqs[i] < 0.04:
+        if freqs[i] >= VLF_BAND[0] and freqs[i] < VLF_BAND[1]:
             vlf_power += power_spectrum[i]
 
     ulf_power = 0
     for i in range(0, len(freqs)):
-        if freqs[i] >= 0 and freqs[i] <= 0.015:
+        if freqs[i] >= ULF_BAND[0] and freqs[i] <= ULF_BAND[1]:
             ulf_power += power_spectrum[i]
 
     total_power = hf_power + lf_power + vlf_power + ulf_power
@@ -220,16 +247,16 @@ for f in files:
 
     print("Показатель флуктуации a", np.round(fluctuation, 2))
 
-    if std_rr < 70:
+    if std_rr < STD_RR_LOW_MS:
         state = "сниженная вариабельность"
-    elif std_rr < 100:
+    elif std_rr < STD_RR_HIGH_MS:
         state = "нормальная вариабельность"
     else:
         state = "повышенная вариабельность"
 
-    if stress_index > 35:
+    if stress_index > STRESS_INDEX_HIGH:
         state = state + ", напряжение"
-    elif stress_index < 30:
+    elif stress_index < STRESS_INDEX_LOW:
         state = state + ", расслабление"
     print("Состояние: ", state)
 
