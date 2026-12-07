@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.idea/
+output/
+actual_output.txt
+hrv/playground.ipynb
+readme_req.md
